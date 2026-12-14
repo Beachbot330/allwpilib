@@ -285,7 +285,7 @@ mrcal_lensmodel_metadata_t mrcal_lensmodel_metadata( const mrcal_lensmodel_t* le
     default: ;
     }
     MSG("Unknown lens model %d. Barfing out", lensmodel->type);
-    assert(0);
+    abort();
 }
 
 static
@@ -1378,7 +1378,7 @@ void _project_point_parametric( // outputs
     {
         MSG("Unhandled lens model: %d (%s)",
             lensmodel->type, mrcal_lensmodel_name_unconfigured(lensmodel));
-        assert(0);
+        abort();
     }
 
     mrcal_point3_t dq_dp[2];
@@ -1928,7 +1928,7 @@ static void _mrcal_precompute_lensmodel_data_MRCAL_LENSMODEL_SPLINED_STEREOGRAPH
         {
             MSG("Quadratic splines: absolute minimum Nx, Ny is 3. Got Nx=%d Ny=%d. Barfing out",
                 config->Nx, config->Ny);
-            assert(0);
+            abort();
         }
     }
     else if(config->order == 3)
@@ -1938,7 +1938,7 @@ static void _mrcal_precompute_lensmodel_data_MRCAL_LENSMODEL_SPLINED_STEREOGRAPH
         {
             MSG("Cubic splines: absolute minimum Nx, Ny is 4. Got Nx=%d Ny=%d. Barfing out",
                 config->Nx, config->Ny);
-            assert(0);
+            abort();
         }
     }
     else
@@ -2225,7 +2225,7 @@ void _project_point_splined( // outputs
     {
         MSG("I only support spline order==2 or 3. Somehow got %d. This is a bug. Barfing",
             spline_order);
-        assert(0);
+        abort();
     }
 
     // u = stereographic(p)
@@ -2609,7 +2609,11 @@ void project( // out
              int    calibration_object_width_n,
              int    calibration_object_height_n)
 {
-    assert(precomputed->ready);
+    if(!(precomputed->ready))
+    {
+        MSG("Assertion (precomputed->ready) failed");
+        abort();
+    }
 
     // Parametric and non-parametric models do different things:
     //
@@ -2739,7 +2743,7 @@ void project( // out
                 MSG("Unhandled lens model: %d (%s)",
                     lensmodel->type,
                     mrcal_lensmodel_name_unconfigured(lensmodel));
-                assert(0);
+                abort();
             }
             const mrcal_LENSMODEL_SPLINED_STEREOGRAPHIC__config_t* config =
                 &lensmodel->LENSMODEL_SPLINED_STEREOGRAPHIC__config;
@@ -3437,7 +3441,11 @@ static void pack_solver_state( // out
         b[i_state++] = calobject_warp->y2 / SCALE_CALOBJECT_WARP;
     }
 
-    assert(i_state == Nstate_ref);
+    if(!(i_state == Nstate_ref))
+    {
+        MSG("Assertion (i_state == Nstate_ref) failed");
+        abort();
+    }
 }
 
 // Same as above, but packs/unpacks a vector instead of structures
@@ -3686,7 +3694,11 @@ static void unpack_solver_state( // out
     if( has_calobject_warp(problem_selections,Nobservations_board) )
         i_state += unpack_solver_state_calobject_warp(calobject_warp, &b[i_state]);
 
-    assert(i_state == Nstate_ref);
+    if(!(i_state == Nstate_ref))
+    {
+        MSG("Assertion (i_state == Nstate_ref) failed");
+        abort();
+    }
 }
 // Same as above, but packs/unpacks a vector instead of structures
 void mrcal_unpack_solver_state_vector( // out, in
@@ -4443,6 +4455,36 @@ typedef struct
 
     const int Nmeasurements, N_j_nonzero, Nintrinsics;
 } callback_context_t;
+
+static
+void penalty_range_normalization(// out
+                                 double* penalty, double* dpenalty_ddistsq,
+
+                                 // in
+                                 // SIGNED distance. <0 means "behind the camera"
+                                 const double distsq,
+                                 const callback_context_t* ctx,
+                                 const double weight)
+{
+    const double maxsq = ctx->problem_constants->point_max_range*ctx->problem_constants->point_max_range;
+    if(distsq > maxsq)
+    {
+        *penalty = weight * (distsq/maxsq - 1.0);
+        *dpenalty_ddistsq = weight*(1. / maxsq);
+        return;
+    }
+
+    const double minsq = ctx->problem_constants->point_min_range*ctx->problem_constants->point_min_range;
+    if(distsq < minsq)
+    {
+        // too close OR behind the camera
+        *penalty = weight*(1.0 - distsq/minsq);
+        *dpenalty_ddistsq = weight*(-1. / minsq);
+        return;
+    }
+
+    *penalty = *dpenalty_ddistsq = 0.0;
+}
 static
 void optimizer_callback(// input state
                        const double*   packed_state,
@@ -4594,6 +4636,8 @@ void optimizer_callback(// input state
         icam_extrinsics<ctx->Ncameras_extrinsics;
         icam_extrinsics++)
     {
+        if( icam_extrinsics < 0 ) continue;
+
         const int i_var_camera_rt =
             mrcal_state_index_extrinsics(icam_extrinsics,
                                          ctx->Ncameras_intrinsics, ctx->Ncameras_extrinsics,
@@ -5180,6 +5224,122 @@ void optimizer_callback(// input state
 
             iMeasurement++;
         }
+
+
+        // TEMPORARY TWEAK: disable range normalization
+        // I will re-add this later
+#if 0
+        // Now the range normalization (make sure the range isn't
+        // aphysically high or aphysically low)
+        if(icam_extrinsics < 0)
+        {
+            double distsq =
+                point_ref.x*point_ref.x +
+                point_ref.y*point_ref.y +
+                point_ref.z*point_ref.z;
+            double penalty, dpenalty_ddistsq;
+            if(model_supports_projection_behind_camera(&ctx->lensmodel) ||
+               point_ref.z > 0.0)
+                penalty_range_normalization(&penalty, &dpenalty_ddistsq, distsq, ctx,weight);
+            else
+            {
+                penalty_range_normalization(&penalty, &dpenalty_ddistsq, -distsq, ctx,weight);
+                dpenalty_ddistsq *= -1.;
+            }
+
+            if(Jt) Jrowptr[iMeasurement] = iJacobian;
+            x[iMeasurement] = penalty;
+            norm2_error += penalty*penalty;
+
+            if( use_position_from_state )
+            {
+                double scale = 2.0 * dpenalty_ddistsq * SCALE_POSITION_POINT;
+                STORE_JACOBIAN3( i_var_point,
+                                 scale*point_ref.x,
+                                 scale*point_ref.y,
+                                 scale*point_ref.z );
+            }
+
+            iMeasurement++;
+        }
+        else
+        {
+            // I need to transform the point. I already computed
+            // this stuff in project()...
+            double Rc[3*3];
+            double d_Rc_rc[9*3];
+
+            mrcal_R_from_r(Rc,
+                           d_Rc_rc,
+                           camera_rt[icam_extrinsics].r.xyz);
+
+            mrcal_point3_t pcam;
+            mul_vec3_gen33t_vout(point_ref.xyz, Rc, pcam.xyz);
+            add_vec(3, pcam.xyz, camera_rt[icam_extrinsics].t.xyz);
+
+            double distsq =
+                pcam.x*pcam.x +
+                pcam.y*pcam.y +
+                pcam.z*pcam.z;
+            double penalty, dpenalty_ddistsq;
+            if(model_supports_projection_behind_camera(&ctx->lensmodel) ||
+               pcam.z > 0.0)
+                penalty_range_normalization(&penalty, &dpenalty_ddistsq, distsq, ctx,weight);
+            else
+            {
+                penalty_range_normalization(&penalty, &dpenalty_ddistsq, -distsq, ctx,weight);
+                dpenalty_ddistsq *= -1.;
+            }
+
+            if(Jt) Jrowptr[iMeasurement] = iJacobian;
+            x[iMeasurement] = penalty;
+            norm2_error += penalty*penalty;
+
+            if( ctx->problem_selections.do_optimize_extrinsics )
+            {
+                // pcam.x       = Rc[row0]*point*SCALE + tc
+                // d(pcam.x)/dr = d(Rc[row0])/drc*point*SCALE
+                // d(Rc[row0])/drc is 3x3 matrix at &d_Rc_rc[0]
+                double d_ptcamx_dr[3];
+                double d_ptcamy_dr[3];
+                double d_ptcamz_dr[3];
+                mul_vec3_gen33_vout( point_ref.xyz, &d_Rc_rc[9*0], d_ptcamx_dr );
+                mul_vec3_gen33_vout( point_ref.xyz, &d_Rc_rc[9*1], d_ptcamy_dr );
+                mul_vec3_gen33_vout( point_ref.xyz, &d_Rc_rc[9*2], d_ptcamz_dr );
+
+                STORE_JACOBIAN3( i_var_camera_rt + 0,
+                                 SCALE_ROTATION_CAMERA*
+                                 2.0*dpenalty_ddistsq*( pcam.x*d_ptcamx_dr[0] +
+                                                        pcam.y*d_ptcamy_dr[0] +
+                                                        pcam.z*d_ptcamz_dr[0] ),
+                                 SCALE_ROTATION_CAMERA*
+                                 2.0*dpenalty_ddistsq*( pcam.x*d_ptcamx_dr[1] +
+                                                        pcam.y*d_ptcamy_dr[1] +
+                                                        pcam.z*d_ptcamz_dr[1] ),
+                                 SCALE_ROTATION_CAMERA*
+                                 2.0*dpenalty_ddistsq*( pcam.x*d_ptcamx_dr[2] +
+                                                        pcam.y*d_ptcamy_dr[2] +
+                                                        pcam.z*d_ptcamz_dr[2] ) );
+                STORE_JACOBIAN3( i_var_camera_rt + 3,
+                                 SCALE_TRANSLATION_CAMERA*
+                                 2.0*dpenalty_ddistsq*pcam.x,
+                                 SCALE_TRANSLATION_CAMERA*
+                                 2.0*dpenalty_ddistsq*pcam.y,
+                                 SCALE_TRANSLATION_CAMERA*
+                                 2.0*dpenalty_ddistsq*pcam.z );
+            }
+
+            if( use_position_from_state )
+                STORE_JACOBIAN3( i_var_point,
+                                 SCALE_POSITION_POINT*
+                                 2.0*dpenalty_ddistsq*(pcam.x*Rc[0] + pcam.y*Rc[3] + pcam.z*Rc[6]),
+                                 SCALE_POSITION_POINT*
+                                 2.0*dpenalty_ddistsq*(pcam.x*Rc[1] + pcam.y*Rc[4] + pcam.z*Rc[7]),
+                                 SCALE_POSITION_POINT*
+                                 2.0*dpenalty_ddistsq*(pcam.x*Rc[2] + pcam.y*Rc[5] + pcam.z*Rc[8]) );
+            iMeasurement++;
+        }
+#endif
     }
 
     // Handle all the triangulated point observations. This is VERY similar to
@@ -5193,7 +5353,7 @@ void optimizer_callback(// input state
         {
             // Shouldn't get here. Have a check with an error message in
             // mrcal_optimize() and mrcal_optimizer_callback()
-            assert(0);
+            abort();
         }
 
 #if defined ENABLE_TRIANGULATED_WARNINGS && ENABLE_TRIANGULATED_WARNINGS
@@ -5701,263 +5861,312 @@ void optimizer_callback(// input state
             Nmeasurements_regularization_unity_cam01 = 1;
         }
 
-        const int Nmeasurements_nonregularization =
+        int Nmeasurements_nonregularization =
             ctx->Nmeasurements -
             (Nmeasurements_regularization_distortion +
              Nmeasurements_regularization_centerpixel +
              Nmeasurements_regularization_unity_cam01);
 
-        const double nominal_pixel_error = 0.1;
+        double normal_pixel_error = 1.0;
+        double expected_total_pixel_error_sq =
+            (double)Nmeasurements_nonregularization *
+            normal_pixel_error *
+            normal_pixel_error;
+        if(dump_regularizaton_details)
+            MSG("expected_total_pixel_error_sq: %f", expected_total_pixel_error_sq);
 
-        // compute and store regularization terms: non-core
-        if( ctx->problem_selections.do_apply_regularization &&
-            ctx->problem_selections.do_optimize_intrinsics_distortions )
+        // This is set to 2 to match what mrcal 2.4 does, to keep the behavior
+        // consistent. The exact value doesn't matter. In a previous commit (the
+        // merge 5c3bdd2b) this was changed to 3, and I'm about to revert it
+        // back to 2 (2024/07)
+        const int Nregularization_types = 2;
+
+        if(ctx->problem_selections.do_apply_regularization &&
+           (ctx->problem_selections.do_optimize_intrinsics_distortions ||
+            ctx->problem_selections.do_optimize_intrinsics_core))
         {
-            if(ctx->lensmodel.type == MRCAL_LENSMODEL_SPLINED_STEREOGRAPHIC)
+            double scale_regularization_distortion  = 0.0;
+            double scale_regularization_centerpixel = 0.0;
+
+            // compute scales
             {
-                // scale * err ~ nominal_pixel_error ->
-                const double nominal_err = 10.0;
-                const double scale = nominal_pixel_error / nominal_err;
-                if(dump_regularizaton_details)
-                    MSG("scale_distortion_splined: %f", scale);
-
-                for(int icam_intrinsics=0; icam_intrinsics<ctx->Ncameras_intrinsics; icam_intrinsics++)
+                if(ctx->problem_selections.do_optimize_intrinsics_distortions)
                 {
-                    const int i_var_intrinsics =
-                        mrcal_state_index_intrinsics(icam_intrinsics,
-                                                     ctx->Ncameras_intrinsics, ctx->Ncameras_extrinsics,
-                                                     ctx->Nframes,
-                                                     ctx->Npoints, ctx->Npoints_fixed, ctx->Nobservations_board,
-                                                     ctx->problem_selections, &ctx->lensmodel);
+                    // I need to control this better, but this is sufficient for
+                    // now. I need 2.0e-1 for splined models to effectively
+                    // eliminate the curl in the splined model vector field. For
+                    // other models I use 2.0 because that's what I had for a long
+                    // time, and I don't want to change it to not break anything
+                    double normal_distortion_value =
+                        ctx->lensmodel.type == MRCAL_LENSMODEL_SPLINED_STEREOGRAPHIC ?
+                        2.0e-1 :
+                        2.0;
 
-                    // Splined model regularization. I do directional L2
-                    // regularization. At each knot I penalize contributions in
-                    // the tangential direction much more than in the radial
-                    // direction. Otherwise noise in the data produces lots of
-                    // curl in the vector field. This isn't wrong, but it's much
-                    // nicer if "right" in the camera coordinate system
-                    // corresponds to "right" in pixel space
-                    const int Nx = ctx->lensmodel.LENSMODEL_SPLINED_STEREOGRAPHIC__config.Nx;
-                    const int Ny = ctx->lensmodel.LENSMODEL_SPLINED_STEREOGRAPHIC__config.Ny;
+                    double expected_regularization_distortion_error_sq_noscale =
+                        (double)Nmeasurements_regularization_distortion *
+                        normal_distortion_value *
+                        normal_distortion_value;
 
-                    for(int iy=0; iy<Ny; iy++)
-                        for(int ix=0; ix<Nx; ix++)
-                        {
-                            const int ivar = 2*( iy*Nx + ix );
-                            const double* deltauxy = &intrinsics_all[icam_intrinsics][Ncore + ivar + 0];
+                    double scale_sq =
+                        expected_total_pixel_error_sq * 0.005/(double)Nregularization_types / expected_regularization_distortion_error_sq_noscale;
 
-                            // WARNING: "Precompute uxy. This is lots of unnecessary computation in the inner loop"
-                            double uxy[] = { (double)(2*ix - Nx + 1),
-                                             (double)(2*iy - Ny + 1) };
-                            bool anisotropic = true;
-                            if(2*ix == Nx - 1 &&
-                               2*iy == Ny - 1 )
-                            {
-                                uxy[0] = 1.0;
-                                anisotropic = false;
-                            }
-                            else
-                            {
-                                const double mag = sqrt(uxy[0]*uxy[0] + uxy[1]*uxy[1]);
-                                uxy[0] /= mag;
-                                uxy[1] /= mag;
-                            }
+                    if(dump_regularizaton_details)
+                        MSG("expected_regularization_distortion_error_sq: %f", expected_regularization_distortion_error_sq_noscale*scale_sq);
 
-                            double err;
+                    scale_regularization_distortion = sqrt(scale_sq);
+                }
 
-                            // I penalize radial corrections
-                            if(Jt) Jrowptr[iMeasurement] = iJacobian;
-                            err              = scale*(deltauxy[0]*uxy[0] +
-                                                      deltauxy[1]*uxy[1]);
-                            x[iMeasurement]  = err;
-                            norm2_error     += err*err;
-                            STORE_JACOBIAN( i_var_intrinsics + Ncore_state + ivar + 0,
-                                            scale * uxy[0] * SCALE_DISTORTION );
-                            STORE_JACOBIAN( i_var_intrinsics + Ncore_state + ivar + 1,
-                                            scale * uxy[1] * SCALE_DISTORTION );
-                            iMeasurement++;
+                if(modelHasCore_fxfycxcy(&ctx->lensmodel) &&
+                   ctx->problem_selections.do_optimize_intrinsics_core)
+                {
+                    double normal_centerpixel_offset = 500.0;
 
-                            // I REALLY penalize tangential corrections
-                            const double scale_extra = anisotropic ? 10. : 1.;
-                            if(Jt) Jrowptr[iMeasurement] = iJacobian;
-                            err              = scale*scale_extra*(deltauxy[0]*uxy[1] - deltauxy[1]*uxy[0]);
-                            x[iMeasurement]  = err;
-                            norm2_error     += err*err;
-                            STORE_JACOBIAN( i_var_intrinsics + Ncore_state + ivar + 0,
-                                            scale*scale_extra * uxy[1] * SCALE_DISTORTION );
-                            STORE_JACOBIAN( i_var_intrinsics + Ncore_state + ivar + 1,
-                                            -scale*scale_extra * uxy[0] * SCALE_DISTORTION );
-                            iMeasurement++;
-                        }
+                    double expected_regularization_centerpixel_error_sq_noscale =
+                        (double)Nmeasurements_regularization_centerpixel *
+                        normal_centerpixel_offset *
+                        normal_centerpixel_offset;
+
+                    double scale_sq =
+                        expected_total_pixel_error_sq * 0.005/(double)Nregularization_types / expected_regularization_centerpixel_error_sq_noscale;
+
+                    if(dump_regularizaton_details)
+                        MSG("expected_regularization_centerpixel_error_sq: %f", expected_regularization_centerpixel_error_sq_noscale*scale_sq);
+
+                    scale_regularization_centerpixel = sqrt(scale_sq);
                 }
             }
-            else
+
+            // compute and store regularization terms
             {
-                // scale * err ~ nominal_pixel_error ->
-                const double nominal_err = 1.0;
-                const double scale = nominal_pixel_error / nominal_err;
-                if(dump_regularizaton_details)
-                    MSG("scale_distortion_not_splined: %f", scale);
-
-                for(int icam_intrinsics=0; icam_intrinsics<ctx->Ncameras_intrinsics; icam_intrinsics++)
-                {
-                    const int i_var_intrinsics =
-                        mrcal_state_index_intrinsics(icam_intrinsics,
-                                                     ctx->Ncameras_intrinsics, ctx->Ncameras_extrinsics,
-                                                     ctx->Nframes,
-                                                     ctx->Npoints, ctx->Npoints_fixed, ctx->Nobservations_board,
-                                                     ctx->problem_selections, &ctx->lensmodel);
-
-                    for(int j=0; j<ctx->Nintrinsics-Ncore; j++)
+                if( ctx->problem_selections.do_optimize_intrinsics_distortions )
+                    for(int icam_intrinsics=0; icam_intrinsics<ctx->Ncameras_intrinsics; icam_intrinsics++)
                     {
-                        // This maybe should live elsewhere, but I put it here
-                        // for now. Various distortion coefficients have
-                        // different meanings, and should be regularized in
-                        // different ways. Specific logic follows
+                        const int i_var_intrinsics =
+                            mrcal_state_index_intrinsics(icam_intrinsics,
+                                                         ctx->Ncameras_intrinsics, ctx->Ncameras_extrinsics,
+                                                         ctx->Nframes,
+                                                         ctx->Npoints, ctx->Npoints_fixed, ctx->Nobservations_board,
+                                                         ctx->problem_selections, &ctx->lensmodel);
 
-                        const double scale_here =
-                            ( MRCAL_LENSMODEL_IS_OPENCV(ctx->lensmodel.type) &&
-                              ctx->lensmodel.type >= MRCAL_LENSMODEL_OPENCV8 &&
-                              5 <= j && j <= 7 ) ?
-                            // The radial distortion in opencv is x_distorted =
-                            // x*scale where r2 = norm2(xy - xyc) and
-                            //
-                            // scale = (1 + k0 r2 + k1 r4 + k4 r6)/(1 + k5 r2 + k6 r4 + k7 r6)
-                            //
-                            // Note that k2,k3 are tangential (NOT radial)
-                            // distortion components. Note that the r6 factor in
-                            // the numerator is only present for
-                            // >=MRCAL_LENSMODEL_OPENCV5. Note that the denominator
-                            // is only present for >= MRCAL_LENSMODEL_OPENCV8. The
-                            // danger with a rational model is that it's
-                            // possible to get into a situation where scale ~
-                            // 0/0 ~ 1. This would have very poorly behaved
-                            // derivatives. If all the rational coefficients are
-                            // ~0, then the denominator is always ~1, and this
-                            // problematic case can't happen. I favor that by
-                            // regularizing the coefficients in the denominator
-                            // more strongly
-                            (scale * 5.) :
-                            scale;
+                        if(ctx->lensmodel.type == MRCAL_LENSMODEL_SPLINED_STEREOGRAPHIC)
+                        {
+                            // Splined model regularization. I do directional L2
+                            // regularization. At each knot I penalize contributions in
+                            // the tangential direction much more than in the radial
+                            // direction. Otherwise noise in the data produces lots of
+                            // curl in the vector field. This isn't wrong, but it's much
+                            // nicer if "right" in the camera coordinate system
+                            // corresponds to "right" in pixel space
+                            const int Nx = ctx->lensmodel.LENSMODEL_SPLINED_STEREOGRAPHIC__config.Nx;
+                            const int Ny = ctx->lensmodel.LENSMODEL_SPLINED_STEREOGRAPHIC__config.Ny;
+
+                            for(int iy=0; iy<Ny; iy++)
+                                for(int ix=0; ix<Nx; ix++)
+                                {
+                                    double scale = scale_regularization_distortion;
+
+                                    const int ivar = 2*( iy*Nx + ix );
+                                    const double deltauxy[] =
+                                        { intrinsics_all[icam_intrinsics][Ncore + ivar + 0],
+                                          intrinsics_all[icam_intrinsics][Ncore + ivar + 1] };
+
+                                    // WARNING: "Precompute uxy. This is lots of unnecessary computation in the inner loop"
+                                    double uxy[] = { (double)(2*ix - Nx + 1),
+                                                     (double)(2*iy - Ny + 1) };
+                                    bool anisotropic = true;
+                                    if(2*ix == Nx - 1 &&
+                                       2*iy == Ny - 1 )
+                                    {
+                                        uxy[0] = 1.0;
+                                        anisotropic = false;
+                                    }
+                                    else
+                                    {
+                                        double mag = sqrt(uxy[0]*uxy[0] + uxy[1]*uxy[1]);
+                                        uxy[0] /= mag;
+                                        uxy[1] /= mag;
+                                    }
+
+                                    double err;
+
+                                    // I penalize radial corrections
+                                    if(Jt) Jrowptr[iMeasurement] = iJacobian;
+                                    err              = scale*(deltauxy[0]*uxy[0] +
+                                                              deltauxy[1]*uxy[1]);
+                                    x[iMeasurement]  = err;
+                                    norm2_error     += err*err;
+                                    STORE_JACOBIAN( i_var_intrinsics + Ncore_state + ivar + 0,
+                                                    scale * uxy[0] * SCALE_DISTORTION );
+                                    STORE_JACOBIAN( i_var_intrinsics + Ncore_state + ivar + 1,
+                                                    scale * uxy[1] * SCALE_DISTORTION );
+                                    iMeasurement++;
+
+                                    // I REALLY penalize tangential corrections
+                                    if(anisotropic) scale *= 10.;
+                                    if(Jt) Jrowptr[iMeasurement] = iJacobian;
+                                    err              = scale*(deltauxy[0]*uxy[1] - deltauxy[1]*uxy[0]);
+                                    x[iMeasurement]  = err;
+                                    norm2_error     += err*err;
+                                    STORE_JACOBIAN( i_var_intrinsics + Ncore_state + ivar + 0,
+                                                    scale * uxy[1] * SCALE_DISTORTION );
+                                    STORE_JACOBIAN( i_var_intrinsics + Ncore_state + ivar + 1,
+                                                    -scale * uxy[0] * SCALE_DISTORTION );
+                                    iMeasurement++;
+                                }
+                        }
+                        else
+                        {
+                            for(int j=0; j<ctx->Nintrinsics-Ncore; j++)
+                            {
+                                // This maybe should live elsewhere, but I put it here
+                                // for now. Various distortion coefficients have
+                                // different meanings, and should be regularized in
+                                // different ways. Specific logic follows
+                                double scale = scale_regularization_distortion;
+
+                                if( MRCAL_LENSMODEL_IS_OPENCV(ctx->lensmodel.type) &&
+                                    ctx->lensmodel.type >= MRCAL_LENSMODEL_OPENCV8 &&
+                                    5 <= j && j <= 7 )
+                                {
+                                    // The radial distortion in opencv is x_distorted =
+                                    // x*scale where r2 = norm2(xy - xyc) and
+                                    //
+                                    // scale = (1 + k0 r2 + k1 r4 + k4 r6)/(1 + k5 r2 + k6 r4 + k7 r6)
+                                    //
+                                    // Note that k2,k3 are tangential (NOT radial)
+                                    // distortion components. Note that the r6 factor in
+                                    // the numerator is only present for
+                                    // >=MRCAL_LENSMODEL_OPENCV5. Note that the denominator
+                                    // is only present for >= MRCAL_LENSMODEL_OPENCV8. The
+                                    // danger with a rational model is that it's
+                                    // possible to get into a situation where scale ~
+                                    // 0/0 ~ 1. This would have very poorly behaved
+                                    // derivatives. If all the rational coefficients are
+                                    // ~0, then the denominator is always ~1, and this
+                                    // problematic case can't happen. I favor that by
+                                    // regularizing the coefficients in the denominator
+                                    // more strongly
+                                    scale *= 5.;
+                                }
+
+                                if(Jt) Jrowptr[iMeasurement] = iJacobian;
+                                double err       = scale*intrinsics_all[icam_intrinsics][j+Ncore];
+                                x[iMeasurement]  = err;
+                                norm2_error     += err*err;
+
+                                STORE_JACOBIAN( i_var_intrinsics + Ncore_state + j,
+                                                scale * SCALE_DISTORTION );
+
+                                iMeasurement++;
+                                if(dump_regularizaton_details)
+                                    MSG("regularization distortion: %g; norm2: %g", err, err*err);
+
+                            }
+                        }
+                    }
+
+                if( modelHasCore_fxfycxcy(&ctx->lensmodel) &&
+                    ctx->problem_selections.do_optimize_intrinsics_core )
+                    for(int icam_intrinsics=0; icam_intrinsics<ctx->Ncameras_intrinsics; icam_intrinsics++)
+                    {
+                        const int i_var_intrinsics =
+                            mrcal_state_index_intrinsics(icam_intrinsics,
+                                                         ctx->Ncameras_intrinsics, ctx->Ncameras_extrinsics,
+                                                         ctx->Nframes,
+                                                         ctx->Npoints, ctx->Npoints_fixed, ctx->Nobservations_board,
+                                                         ctx->problem_selections, &ctx->lensmodel);
+
+                        // And another regularization term: optical center should be
+                        // near the middle. This breaks the symmetry between moving the
+                        // center pixel coords and pitching/yawing the camera.
+                        double cx_target = 0.5 * (double)(ctx->imagersizes[icam_intrinsics*2 + 0] - 1);
+                        double cy_target = 0.5 * (double)(ctx->imagersizes[icam_intrinsics*2 + 1] - 1);
+
+                        double err;
 
                         if(Jt) Jrowptr[iMeasurement] = iJacobian;
-                        const double err       = scale_here*intrinsics_all[icam_intrinsics][j+Ncore];
+                        err = scale_regularization_centerpixel *
+                            (intrinsics_all[icam_intrinsics][2] - cx_target);
                         x[iMeasurement]  = err;
                         norm2_error     += err*err;
-
-                        STORE_JACOBIAN( i_var_intrinsics + Ncore_state + j,
-                                        scale_here * SCALE_DISTORTION );
-
+                        STORE_JACOBIAN( i_var_intrinsics + 2,
+                                        scale_regularization_centerpixel * SCALE_INTRINSICS_CENTER_PIXEL );
                         iMeasurement++;
                         if(dump_regularizaton_details)
-                            MSG("regularization distortion: %g; norm2: %g", err, err*err);
+                            MSG("regularization center pixel off-center: %g; norm2: %g", err, err*err);
 
+                        if(Jt) Jrowptr[iMeasurement] = iJacobian;
+                        err = scale_regularization_centerpixel *
+                            (intrinsics_all[icam_intrinsics][3] - cy_target);
+                        x[iMeasurement]  = err;
+                        norm2_error     += err*err;
+                        STORE_JACOBIAN( i_var_intrinsics + 3,
+                                        scale_regularization_centerpixel * SCALE_INTRINSICS_CENTER_PIXEL );
+                        iMeasurement++;
+                        if(dump_regularizaton_details)
+                            MSG("regularization center pixel off-center: %g; norm2: %g", err, err*err);
                     }
-                }
             }
         }
 
-        // compute and store regularization terms: centerpixel
-        if( ctx->problem_selections.do_apply_regularization &&
-            modelHasCore_fxfycxcy(&ctx->lensmodel) &&
-            ctx->problem_selections.do_optimize_intrinsics_core )
-        {
-            // scale * err ~ nominal_pixel_error ->
-            const double nominal_err = (double)(ctx->imagersizes[0]) * 0.1;
-            const double scale = nominal_pixel_error / nominal_err;
-            if(dump_regularizaton_details)
-                MSG("scale_regularization_centerpixelscale: %f", scale);
 
-            for(int icam_intrinsics=0; icam_intrinsics<ctx->Ncameras_intrinsics; icam_intrinsics++)
+        if(ctx->problem_selections.do_apply_regularization_unity_cam01 &&
+           ctx->problem_selections.do_optimize_extrinsics &&
+           ctx->Ncameras_extrinsics > 0)
+        {
+            double scale_regularization_unity_cam01 = 0.0;
+
+            // compute scales
             {
-                const int i_var_intrinsics =
-                    mrcal_state_index_intrinsics(icam_intrinsics,
+#if defined ENABLE_TRIANGULATED_WARNINGS && ENABLE_TRIANGULATED_WARNINGS
+// #warning "triangulated-solve: better unity_cam01 scale"
+#endif
+                double normal_unity_cam01_value = 1.0;
+
+                double expected_regularization_unity_cam01_error_sq_noscale =
+                    (double)Nmeasurements_regularization_unity_cam01 *
+                    normal_unity_cam01_value *
+                    normal_unity_cam01_value;
+
+                double scale_sq =
+                    expected_total_pixel_error_sq * 0.005/(double)Nregularization_types / expected_regularization_unity_cam01_error_sq_noscale;
+
+                if(dump_regularizaton_details)
+                    MSG("expected_regularization_unity_cam01_error_sq: %f", expected_regularization_unity_cam01_error_sq_noscale*scale_sq);
+
+                scale_regularization_unity_cam01 = sqrt(scale_sq);
+            }
+
+            // compute and store regularization terms
+            {
+                // I have the pose for the first camera: rt_0r. The distance
+                // between the origin of this camera and the origin of the
+                // reference is t_0r
+                const mrcal_point3_t* t_0r = &camera_rt[0].t;
+
+                const int i_var_extrinsics =
+                    mrcal_state_index_extrinsics(0,
                                                  ctx->Ncameras_intrinsics, ctx->Ncameras_extrinsics,
                                                  ctx->Nframes,
                                                  ctx->Npoints, ctx->Npoints_fixed, ctx->Nobservations_board,
                                                  ctx->problem_selections, &ctx->lensmodel);
 
-                // And another regularization term: optical center should be
-                // near the middle. This breaks the symmetry between moving the
-                // center pixel coords and pitching/yawing the camera.
-                double cx_target = 0.5 * (double)(ctx->imagersizes[icam_intrinsics*2 + 0] - 1);
-                double cy_target = 0.5 * (double)(ctx->imagersizes[icam_intrinsics*2 + 1] - 1);
-
-                double err;
-
                 if(Jt) Jrowptr[iMeasurement] = iJacobian;
-                err = scale * (intrinsics_all[icam_intrinsics][2] - cx_target);
-                x[iMeasurement]  = err;
-                norm2_error     += err*err;
-                STORE_JACOBIAN( i_var_intrinsics + 2,
-                                scale * SCALE_INTRINSICS_CENTER_PIXEL );
-                iMeasurement++;
-                if(dump_regularizaton_details)
-                    MSG("regularization center pixel off-center: %g; norm2: %g", err, err*err);
-
-                if(Jt) Jrowptr[iMeasurement] = iJacobian;
-                err = scale * (intrinsics_all[icam_intrinsics][3] - cy_target);
-                x[iMeasurement]  = err;
-                norm2_error     += err*err;
-                STORE_JACOBIAN( i_var_intrinsics + 3,
-                                scale * SCALE_INTRINSICS_CENTER_PIXEL );
-                iMeasurement++;
-                if(dump_regularizaton_details)
-                    MSG("regularization center pixel off-center: %g; norm2: %g", err, err*err);
-            }
-        }
-
-        // unity_cam01
-        if(ctx->problem_selections.do_apply_regularization_unity_cam01 &&
-           ctx->problem_selections.do_optimize_extrinsics &&
-           ctx->Ncameras_extrinsics > 0)
-        {
-            // compute scales
-
-            // This regularization term is really a hard constraint. Ideally
-            // it WOULD be a constraint, but that would require a LOT of
-            // extra coding. I thus set the scale here to be high-ish, to
-            // hopefully limit interactions with other measurements in the
-            // solve. The downside to setting it too high is numerics
-
-            // scale * err ~ nominal_pixel_error ->
-            const double nominal_distance = 1.0; // Must be static. If it
-                                                 // depends on the seed, we will
-                                                 // get a different optimization
-                                                 // problem each time
-            const double nominal_err = nominal_distance * 0.01;
-            const double scale = nominal_pixel_error / nominal_err;
-            if(dump_regularizaton_details)
-                MSG("scale_regularization_unity_cam01: %f", scale);
-
-            // compute and store regularization terms
-
-            // I have the pose for the first camera: rt_0r. The distance
-            // between the origin of this camera and the origin of the
-            // reference is t_0r
-            const mrcal_point3_t* t_0r = &camera_rt[0].t;
-
-            const int i_var_extrinsics =
-                mrcal_state_index_extrinsics(0,
-                                             ctx->Ncameras_intrinsics, ctx->Ncameras_extrinsics,
-                                             ctx->Nframes,
-                                             ctx->Npoints, ctx->Npoints_fixed, ctx->Nobservations_board,
-                                             ctx->problem_selections, &ctx->lensmodel);
-
-            if(Jt) Jrowptr[iMeasurement] = iJacobian;
-            double err =
-                scale *
+                double err =
+                    scale_regularization_unity_cam01 *
                     (norm2_vec(3, t_0r->xyz) - 1.);
-            x[iMeasurement]  = err;
-            norm2_error     += err*err;
+                x[iMeasurement]  = err;
+                norm2_error     += err*err;
 
-            for(int i=0; i<3; i++)
-                STORE_JACOBIAN( i_var_extrinsics+3 + i,
-                                scale * SCALE_TRANSLATION_CAMERA * 2.* t_0r->xyz[i]);
+                for(int i=0; i<3; i++)
+                    STORE_JACOBIAN( i_var_extrinsics+3 + i,
+                                    scale_regularization_unity_cam01 * SCALE_TRANSLATION_CAMERA *
+                                    2.* t_0r->xyz[i]);
 
-            iMeasurement++;
-            if(dump_regularizaton_details)
-                MSG("regularization unity_cam01: %g; norm2: %g", err, err*err);
+                iMeasurement++;
+                if(dump_regularizaton_details)
+                    MSG("regularization unity_cam01: %g; norm2: %g", err, err*err);
+            }
         }
     }
 
@@ -5966,13 +6175,13 @@ void optimizer_callback(// input state
     {
         MSG("Assertion (iMeasurement == ctx->Nmeasurements) failed: (%d != %d)",
             iMeasurement, ctx->Nmeasurements);
-        assert(0);
+        abort();
     }
     if(iJacobian    != ctx->N_j_nonzero  )
     {
         MSG("Assertion (iJacobian    == ctx->N_j_nonzero  ) failed: (%d != %d)",
             iJacobian, ctx->N_j_nonzero);
-        assert(0);
+        abort();
     }
 }
 
@@ -6584,6 +6793,11 @@ mrcal_optimize( // out
             }
 
             assert(xreg == &solver_context->beforeStep->x[ctx.Nmeasurements]);
+            if(!(xreg == &solver_context->beforeStep->x[ctx.Nmeasurements]))
+            {
+                MSG("Assertion (xreg == &solver_context->beforeStep->x[ctx.Nmeasurements]) failed");
+                abort();
+            }
 
 
             // Disable this by default. Splined models have LOTS of

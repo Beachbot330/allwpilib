@@ -27,7 +27,7 @@ template<int NGRAD>
 struct val_withgrad_t
 {
     double x;
-    double j[NGRAD == 0 ? 1 : NGRAD];
+    double j[NGRAD];
 
     MRCAL_ATTRIBUTE((visibility ("hidden")))
     val_withgrad_t(double _x = 0.0) : x(_x)
@@ -282,7 +282,7 @@ struct val_withgrad_t
 template<int NGRAD, int NVEC>
 struct vec_withgrad_t
 {
-    val_withgrad_t<NGRAD> v[NVEC == 0 ? 1 : NVEC];
+    val_withgrad_t<NGRAD> v[NVEC];
 
     vec_withgrad_t() {}
 

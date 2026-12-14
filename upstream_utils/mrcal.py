@@ -60,8 +60,7 @@ def copy_upstream_src(wpilib_root: Path):
 def main():
     name = "mrcal"
     url = "https://github.com/dkogan/mrcal"
-    # master on 2026-06-30
-    tag = "c47576ea206f3cbd1ff86ee748c1b00bdd93361b"
+    tag = "v2.5.3"
 
     mrcal = Lib(name, url, tag, copy_upstream_src)
     mrcal.main()
