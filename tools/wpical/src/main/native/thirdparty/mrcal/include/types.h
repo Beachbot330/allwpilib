@@ -51,15 +51,15 @@ extern "C" {
 
 
 // parametric models have no extra configuration
-typedef struct { int dummy; } mrcal_LENSMODEL_PINHOLE__config_t;
-typedef struct { int dummy; } mrcal_LENSMODEL_STEREOGRAPHIC__config_t;
-typedef struct { int dummy; } mrcal_LENSMODEL_LONLAT__config_t;
-typedef struct { int dummy; } mrcal_LENSMODEL_LATLON__config_t;
-typedef struct { int dummy; } mrcal_LENSMODEL_OPENCV4__config_t;
-typedef struct { int dummy; } mrcal_LENSMODEL_OPENCV5__config_t;
-typedef struct { int dummy; } mrcal_LENSMODEL_OPENCV8__config_t;
-typedef struct { int dummy; } mrcal_LENSMODEL_OPENCV12__config_t;
-typedef struct { int dummy; } mrcal_LENSMODEL_CAHVOR__config_t;
+typedef struct {} mrcal_LENSMODEL_PINHOLE__config_t;
+typedef struct {} mrcal_LENSMODEL_STEREOGRAPHIC__config_t;
+typedef struct {} mrcal_LENSMODEL_LONLAT__config_t;
+typedef struct {} mrcal_LENSMODEL_LATLON__config_t;
+typedef struct {} mrcal_LENSMODEL_OPENCV4__config_t;
+typedef struct {} mrcal_LENSMODEL_OPENCV5__config_t;
+typedef struct {} mrcal_LENSMODEL_OPENCV8__config_t;
+typedef struct {} mrcal_LENSMODEL_OPENCV12__config_t;
+typedef struct {} mrcal_LENSMODEL_CAHVOR__config_t;
 
 #define _MRCAL_ITEM_DEFINE_ELEMENT(name, type, pybuildvaluecode, PRIcode,SCNcode, bitfield, cookie) type name bitfield;
 
@@ -130,7 +130,7 @@ typedef struct
     union
     {
 #define CONFIG_STRUCT(s,n) mrcal_ ##s##__config_t s##__config;
-        MRCAL_LENSMODEL_LIST(CONFIG_STRUCT)
+        MRCAL_LENSMODEL_LIST(CONFIG_STRUCT);
 #undef CONFIG_STRUCT
     };
 } mrcal_lensmodel_t;
@@ -308,12 +308,19 @@ typedef struct
 
 // Constants used in a mrcal optimization. This is similar to
 // mrcal_problem_selections_t, but contains numerical values rather than just
-// bits.
-// TODAY this has nothing in it anymore, but we keep the structure so that we
-// can add things later
+// bits
 typedef struct
 {
-    int dummy;
+    // The minimum distance of an observed discrete point from its observing
+    // camera. Any observation of a point below this range will be penalized to
+    // encourage the optimizer to move the point further away from the camera
+    double  point_min_range;
+
+
+    // The maximum distance of an observed discrete point from its observing
+    // camera. Any observation of a point abive this range will be penalized to
+    // encourage the optimizer to move the point closer to the camera
+    double  point_max_range;
 } mrcal_problem_constants_t;
 
 

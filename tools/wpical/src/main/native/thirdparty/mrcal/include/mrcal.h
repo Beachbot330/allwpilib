@@ -153,9 +153,6 @@ bool mrcal_knots_for_splined_models( double* ux, double* uy,
 // and very sparse gradients. THIS function reports the gradients densely,
 // however, so it is inefficient for splined models.
 //
-// This function supports CAHVORE distortions only if we don't ask for any
-// gradients
-//
 // Projecting out-of-bounds points (beyond the field of view) returns undefined
 // values. Generally things remain continuous even as we move off the imager
 // domain. Pinhole-like projections will work normally if projecting a point
@@ -188,8 +185,6 @@ bool mrcal_project( // out
 // mrcal_project(). For OpenCV models specifically, OpenCV has
 // cvUndistortPoints() (and cv2.undistortPoints()), but these are unreliable:
 // https://github.com/opencv/opencv/issues/8811
-//
-// This function does NOT support CAHVORE
 bool mrcal_unproject( // out
                      mrcal_point3_t* v,
 
@@ -608,15 +603,7 @@ bool mrcal_optimizer_callback(// out
                              int calibration_object_height_n,
                              bool verbose);
 
-// computes drt_ref_refperturbed/db (if icam_intrinsics<0) or
-// drt_cam_camperturbed/db (if icam_intrinsics >= 0)
-bool _mrcal_drt_cross_reprojection__dbpacked(// output
-                                          // used for cross_reprojection_ccp only. May be NULL
-                                          // Shape (6,Nstate_cameras)
-                                          double* Kpackede,
-                                          int Kpackede_stride0, // in bytes. <= 0 means "contiguous"
-                                          int Kpackede_stride1, // in bytes. <= 0 means "contiguous"
-
+bool _mrcal_drt_ref_refperturbed__dbpacked(// output
                                           // Shape (6,Nstate_frames)
                                           double* Kpackedf,
                                           int Kpackedf_stride0, // in bytes. <= 0 means "contiguous"
@@ -633,15 +620,6 @@ bool _mrcal_drt_cross_reprojection__dbpacked(// output
                                           int Kpackedcw_stride1, // in bytes. <= 0 means "contiguous"
 
                                           // inputs
-
-                                          // which camera we're interested in.
-                                          // If <0, we report K using the
-                                          // cross_reprojection_rrp method.
-                                          // Otherwise, we use
-                                          // cross_reprojection_ccp for THIS
-                                          // camera
-                                          const int icam_intrinsics,
-
                                           // stuff that describes this solve
                                           const double* b_packed,
                                           // used only to confirm that the user passed-in the buffer they
